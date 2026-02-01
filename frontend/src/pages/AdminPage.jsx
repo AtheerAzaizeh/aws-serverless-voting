@@ -12,30 +12,47 @@ const AdminPage = () => {
   const ws = useRef(null);
 
   useEffect(() => {
+    let ws = null;
+    let reconnectInterval = null;
     const wsUrl = import.meta.env.VITE_WS_URL;
-    ws.current = new WebSocket(wsUrl);
 
-    ws.current.onopen = () => {
-      console.log("Admin Connected");
-      setConnected(true);
+    // Fetch initial counts (optional enhancement, but good for accurate state)
+    // For now, we start at 0 and listen for updates. 
+    // Ideally, we'd have an API to get current counts.
+
+    const connect = () => {
+        ws = new WebSocket(wsUrl);
+
+        ws.onopen = () => {
+            console.log("Admin Connected");
+            setConnected(true);
+            if (reconnectInterval) clearInterval(reconnectInterval);
+        };
+
+        ws.onclose = () => {
+            console.log("Admin Disconnected");
+            setConnected(false);
+            // Try to reconnect every 3 seconds
+            reconnectInterval = setInterval(connect, 3000);
+        };
+        
+        ws.onmessage = (event) => {
+            const data = JSON.parse(event.data);
+            if (data.os) {
+                setVotes(prev => ({
+                    ...prev,
+                    [data.os]: (prev[data.os] || 0) + 1
+                }));
+            }
+        };
     };
 
-    ws.current.onclose = () => {
-      console.log("Admin Disconnected");
-      setConnected(false);
-    };
-    
-    ws.current.onmessage = (event) => {
-      const data = JSON.parse(event.data);
-      if (data.os) {
-          setVotes(prev => ({
-            ...prev,
-            [data.os]: prev[data.os] + 1
-          }));
-      }
-    };
+    connect();
 
-    return () => ws.current.close();
+    return () => {
+        if (ws) ws.close();
+        if (reconnectInterval) clearInterval(reconnectInterval);
+    };
   }, []);
 
   const chartData = {
