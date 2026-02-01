@@ -1,6 +1,5 @@
 import React, { useState, useEffect } from 'react';
 import FingerprintJS from '@fingerprintjs/fingerprintjs';
-import { API_URL } from '../config';
 import { 
   Typography, 
   Grid, 
@@ -16,24 +15,31 @@ import { LaptopChromebook, Window, Apple } from '@mui/icons-material';
 
 const VotePage = () => {
   const [fp, setFp] = useState(null);
-  const [status, setStatus] = useState("idle"); // idle, loading, success, error
+  const [status, setStatus] = useState("idle"); // idle, loading, success, error, voted
   const [openSnackbar, setOpenSnackbar] = useState(false);
+  const [hasVoted, setHasVoted] = useState(false);
 
   useEffect(() => {
     const loadFp = async () => {
       const agent = await FingerprintJS.load();
       const result = await agent.get();
       setFp(result.visitorId);
+      
+      // Check if already voted
+      if (localStorage.getItem(`voted_${result.visitorId}`)) {
+        setHasVoted(true);
+      }
     };
     loadFp();
   }, []);
 
   const castVote = async (os) => {
-    if (!fp) return;
+    if (!fp || hasVoted) return;
     setStatus("loading");
 
     try {
-      const res = await fetch(API_URL, {
+      const apiUrl = import.meta.env.VITE_API_URL + 'vote';
+      const res = await fetch(apiUrl, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ os: os, deviceId: fp })
@@ -41,6 +47,8 @@ const VotePage = () => {
       
       if (res.ok) {
         setStatus("success");
+        setHasVoted(true);
+        localStorage.setItem(`voted_${fp}`, 'true');
         setOpenSnackbar(true);
       } else {
         setStatus("error");
@@ -52,7 +60,6 @@ const VotePage = () => {
 
   const handleCloseSnackbar = () => {
     setOpenSnackbar(false);
-    setStatus("idle"); // Reset to allow more votes or keep users on success page if desired
   };
 
   const OptionCard = ({ label, icon, os }) => (
@@ -63,15 +70,16 @@ const VotePage = () => {
           display: 'flex', 
           flexDirection: 'column',
           transition: 'transform 0.2s',
+          opacity: hasVoted ? 0.7 : 1,
           '&:hover': {
-            transform: 'scale(1.05)',
-            boxShadow: 6
+            transform: hasVoted ? 'none' : 'scale(1.05)',
+            boxShadow: hasVoted ? 1 : 6
           }
         }}
       >
         <CardActionArea 
           onClick={() => castVote(os)} 
-          disabled={!fp || status === "loading"}
+          disabled={!fp || status === "loading" || hasVoted}
           sx={{ flexGrow: 1, p: 4, textAlign: 'center' }}
         >
           <Box sx={{ mb: 2 }}>
@@ -88,8 +96,14 @@ const VotePage = () => {
   return (
     <Box sx={{ flexGrow: 1, textAlign: 'center' }}>
       <Typography variant="h3" component="h1" gutterBottom sx={{ mb: 6 }}>
-        Vote for your favorite OS
+        {hasVoted ? "Vote Recorded" : "Vote for your favorite OS"}
       </Typography>
+
+      {hasVoted && status !== "loading" && (
+        <Alert severity="info" sx={{ mb: 4, display: 'inline-flex' }}>
+          You have already cast your vote for this campaign.
+        </Alert>
+      )}
 
       {status === "loading" && (
         <Box sx={{ display: 'flex', justifyContent: 'center', mb: 4 }}>
@@ -103,7 +117,7 @@ const VotePage = () => {
         </Alert>
       )}
 
-      <Grid container spacing={4} justifyContent="center">
+      <Grid container spacing={4} justifyContent="center" sx={{ display: hasVoted && status !== "loading" ? 'none' : 'flex' }}>
         <OptionCard 
           label="Linux" 
           os="Linux" 
@@ -120,12 +134,6 @@ const VotePage = () => {
           icon={<Apple sx={{ fontSize: 60, color: '#e5e5e5' }} />} 
         />
       </Grid>
-
-      <Box sx={{ mt: 8 }}>
-        <Typography variant="caption" color="text.secondary">
-          Device ID: {fp || 'Loading...'}
-        </Typography>
-      </Box>
 
       <Snackbar open={openSnackbar} autoHideDuration={6000} onClose={handleCloseSnackbar}>
         <Alert onClose={handleCloseSnackbar} severity="success" sx={{ width: '100%' }}>

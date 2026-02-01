@@ -43,6 +43,7 @@ export class VotingStack extends cdk.Stack {
     const connectionsTable = new dynamodb.Table(this, 'ConnectionsTable', {
         partitionKey: { name: 'connectionId', type: dynamodb.AttributeType.STRING },
         billingMode: dynamodb.BillingMode.PAY_PER_REQUEST,
+        timeToLiveAttribute: 'ttl',
         removalPolicy: cdk.RemovalPolicy.DESTROY,
     });
 
@@ -69,7 +70,7 @@ export class VotingStack extends cdk.Stack {
         table: votersTable,
         item: {
             deviceId: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.deviceId')),
-            ttl: tasks.DynamoAttributeValue.fromNumber(Math.floor(Date.now() / 1000) + 86400) 
+            ttl: tasks.DynamoAttributeValue.fromNumber(sfn.JsonPath.numberAt('$.ttl')) 
         },
         conditionExpression: 'attribute_not_exists(deviceId)',
         resultPath: sfn.JsonPath.DISCARD,
@@ -96,7 +97,12 @@ export class VotingStack extends cdk.Stack {
         resultPath: sfn.JsonPath.DISCARD,
     });
 
-    const chain = checkDuplicate.next(updateCount).next(broadcastEvent);
+    const ignoreDuplicate = new sfn.Pass(this, 'IgnoreDuplicate');
+
+    const chain = checkDuplicate
+        .addCatch(ignoreDuplicate, { errors: ['DynamoDB.ConditionalCheckFailedException'] })
+        .next(updateCount)
+        .next(broadcastEvent);
     
     const stateMachine = new sfn.StateMachine(this, 'VoteLogic', {
         definitionBody: sfn.DefinitionBody.fromChainable(chain),

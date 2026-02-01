@@ -1,0 +1,7 @@
+{
+  "VotingStack": {
+    "VoteApiUrl": "https://32qrwsjpgl.execute-api.us-east-1.amazonaws.com/",
+    "WebSocketUrl": "https://veah9kqh66.execute-api.us-east-1.amazonaws.com/prod",
+    "SiteUrl": "d1tweosqk15xh0.cloudfront.net"
+  }
+}

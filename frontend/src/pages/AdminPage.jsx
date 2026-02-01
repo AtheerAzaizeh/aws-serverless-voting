@@ -1,7 +1,6 @@
 import React, { useState, useEffect, useRef } from 'react';
 import { Bar } from 'react-chartjs-2';
 import { Chart as ChartJS, CategoryScale, LinearScale, BarElement, Title, Tooltip, Legend } from 'chart.js';
-import { WS_URL } from '../config';
 import { Box, Paper, Typography, Chip } from '@mui/material';
 import { Wifi, WifiOff } from '@mui/icons-material';
 
@@ -13,7 +12,8 @@ const AdminPage = () => {
   const ws = useRef(null);
 
   useEffect(() => {
-    ws.current = new WebSocket(WS_URL);
+    const wsUrl = import.meta.env.VITE_WS_URL;
+    ws.current = new WebSocket(wsUrl);
 
     ws.current.onopen = () => {
       console.log("Admin Connected");
