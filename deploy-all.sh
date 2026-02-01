@@ -1,7 +1,9 @@
 #!/bin/bash
 set -e
 
-echo "1. Deploying Stack to get Outputs..."
+echo "1. Deploying Infrastructure..."
+mkdir -p frontend/dist
+touch frontend/dist/index.html
 npx cdk deploy VotingStack --outputs-file outputs.json --require-approval never
 
 echo "2. Generating Frontend Config..."

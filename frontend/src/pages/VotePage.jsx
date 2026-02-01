@@ -15,26 +15,21 @@ import { LaptopChromebook, Window, Apple } from '@mui/icons-material';
 
 const VotePage = () => {
   const [fp, setFp] = useState(null);
-  const [status, setStatus] = useState("idle"); // idle, loading, success, error, voted
+  const [status, setStatus] = useState("idle");
   const [openSnackbar, setOpenSnackbar] = useState(false);
-  const [hasVoted, setHasVoted] = useState(false);
+  const [hasVoted, setHasVoted] = useState(() => localStorage.getItem('voted') === 'true');
 
   useEffect(() => {
     const loadFp = async () => {
       const agent = await FingerprintJS.load();
       const result = await agent.get();
       setFp(result.visitorId);
-      
-      // Check if already voted
-      if (localStorage.getItem(`voted_${result.visitorId}`)) {
-        setHasVoted(true);
-      }
     };
     loadFp();
   }, []);
 
   const castVote = async (os) => {
-    if (!fp || hasVoted) return;
+    if (!fp || hasVoted || status === "loading") return;
     setStatus("loading");
 
     try {
@@ -48,12 +43,13 @@ const VotePage = () => {
       if (res.ok) {
         setStatus("success");
         setHasVoted(true);
-        localStorage.setItem(`voted_${fp}`, 'true');
+        localStorage.setItem('voted', 'true');
         setOpenSnackbar(true);
       } else {
         setStatus("error");
       }
     } catch (e) {
+      console.error("Vote Error:", e);
       setStatus("error");
     }
   };
@@ -70,7 +66,7 @@ const VotePage = () => {
           display: 'flex', 
           flexDirection: 'column',
           transition: 'transform 0.2s',
-          opacity: hasVoted ? 0.7 : 1,
+          opacity: hasVoted ? 0.6 : 1,
           '&:hover': {
             transform: hasVoted ? 'none' : 'scale(1.05)',
             boxShadow: hasVoted ? 1 : 6
@@ -96,48 +92,55 @@ const VotePage = () => {
   return (
     <Box sx={{ flexGrow: 1, textAlign: 'center' }}>
       <Typography variant="h3" component="h1" gutterBottom sx={{ mb: 6 }}>
-        {hasVoted ? "Vote Recorded" : "Vote for your favorite OS"}
+        {hasVoted ? "Submission Received" : "Vote for your favorite OS"}
       </Typography>
 
-      {hasVoted && status !== "loading" && (
-        <Alert severity="info" sx={{ mb: 4, display: 'inline-flex' }}>
-          You have already cast your vote for this campaign.
-        </Alert>
-      )}
-
-      {status === "loading" && (
-        <Box sx={{ display: 'flex', justifyContent: 'center', mb: 4 }}>
-          <CircularProgress />
+      {hasVoted ? (
+        <Box sx={{ mb: 4 }}>
+          <Alert severity="success" sx={{ mb: 2, justifyContent: 'center' }}>
+            Thank you! You have already cast your vote.
+          </Alert>
+          <Typography variant="body1" color="text.secondary">
+            Results will be updated in real-time on the dashboard.
+          </Typography>
         </Box>
-      )}
+      ) : (
+        <>
+          {status === "loading" && (
+            <Box sx={{ display: 'flex', justifyContent: 'center', mb: 4 }}>
+              <CircularProgress />
+            </Box>
+          )}
 
-      {status === "error" && (
-        <Alert severity="error" sx={{ mb: 4 }}>
-          Something went wrong. Please try again.
-        </Alert>
-      )}
+          {status === "error" && (
+            <Alert severity="error" sx={{ mb: 4 }}>
+              Something went wrong. Please try again.
+            </Alert>
+          )}
 
-      <Grid container spacing={4} justifyContent="center" sx={{ display: hasVoted && status !== "loading" ? 'none' : 'flex' }}>
-        <OptionCard 
-          label="Linux" 
-          os="Linux" 
-          icon={<LaptopChromebook sx={{ fontSize: 60, color: '#fca311' }} />} 
-        />
-        <OptionCard 
-          label="Windows" 
-          os="Windows" 
-          icon={<Window sx={{ fontSize: 60, color: '#00a8e8' }} />} 
-        />
-        <OptionCard 
-          label="Mac" 
-          os="Mac" 
-          icon={<Apple sx={{ fontSize: 60, color: '#e5e5e5' }} />} 
-        />
-      </Grid>
+          <Grid container spacing={4} justifyContent="center">
+            <OptionCard 
+              label="Linux" 
+              os="Linux" 
+              icon={<LaptopChromebook sx={{ fontSize: 60, color: '#fca311' }} />} 
+            />
+            <OptionCard 
+              label="Windows" 
+              os="Windows" 
+              icon={<Window sx={{ fontSize: 60, color: '#00a8e8' }} />} 
+            />
+            <OptionCard 
+              label="Mac" 
+              os="Mac" 
+              icon={<Apple sx={{ fontSize: 60, color: '#e5e5e5' }} />} 
+            />
+          </Grid>
+        </>
+      )}
 
       <Snackbar open={openSnackbar} autoHideDuration={6000} onClose={handleCloseSnackbar}>
         <Alert onClose={handleCloseSnackbar} severity="success" sx={{ width: '100%' }}>
-          Thank you! Your vote has been recorded.
+          Your vote has been recorded!
         </Alert>
       </Snackbar>
     </Box>
