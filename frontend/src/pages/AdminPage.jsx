@@ -16,9 +16,11 @@ const AdminPage = () => {
     let reconnectInterval = null;
     const wsUrl = import.meta.env.VITE_WS_URL;
 
-    // Fetch initial counts (optional enhancement, but good for accurate state)
-    // For now, we start at 0 and listen for updates. 
-    // Ideally, we'd have an API to get current counts.
+    // Start from the current totals, then add live updates from the WebSocket
+    fetch(import.meta.env.VITE_API_URL + 'results')
+      .then((res) => (res.ok ? res.json() : null))
+      .then((totals) => { if (totals) setVotes(totals); })
+      .catch((err) => console.error('Could not load totals:', err));
 
     const connect = () => {
         ws = new WebSocket(wsUrl);

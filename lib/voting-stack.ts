@@ -20,11 +20,15 @@ import * as origins from 'aws-cdk-lib/aws-cloudfront-origins';
 import * as ssm from 'aws-cdk-lib/aws-ssm';
 import * as secretsmanager from 'aws-cdk-lib/aws-secretsmanager';
 import { Construct } from 'constructs';
+import * as fs from 'fs';
 import * as path from 'path';
 
 export class VotingStack extends cdk.Stack {
   constructor(scope: Construct, id: string, props?: cdk.StackProps) {
     super(scope, id, props);
+
+    const runtime = lambda.Runtime.NODEJS_22_X;
+    const lambdaDir = (name: string) => path.join(__dirname, '../lambdas', name);
 
     // --- 1. STORAGE LAYER (DynamoDB) ---
     const votersTable = new dynamodb.Table(this, 'VotersTable', {
@@ -48,12 +52,22 @@ export class VotingStack extends cdk.Stack {
     });
 
     // --- 2. INGESTION LAYER (SQS & Alarm) ---
-    const voteQueue = new sqs.Queue(this, 'VoteQueue', {
-        visibilityTimeout: cdk.Duration.seconds(30),
+    // Messages that fail 3 times move here instead of blocking the queue
+    const deadLetterQueue = new sqs.Queue(this, 'VoteDeadLetterQueue', {
+        retentionPeriod: cdk.Duration.days(14),
     });
 
+    const voteQueue = new sqs.Queue(this, 'VoteQueue', {
+        visibilityTimeout: cdk.Duration.seconds(30),
+        deadLetterQueue: { queue: deadLetterQueue, maxReceiveCount: 3 },
+    });
+
+    // Alarm e-mails go to the address passed with: cdk deploy -c alarmEmail=you@example.com
     const alarmTopic = new sns.Topic(this, 'HighLoadTopic');
-    alarmTopic.addSubscription(new sns_subs.EmailSubscription('admin@example.com'));
+    const alarmEmail = this.node.tryGetContext('alarmEmail');
+    if (alarmEmail) {
+        alarmTopic.addSubscription(new sns_subs.EmailSubscription(alarmEmail));
+    }
 
     const queueAlarm = new cloudwatch.Alarm(this, 'QueueDepthAlarm', {
         metric: voteQueue.metricApproximateNumberOfMessagesVisible(),
@@ -79,7 +93,9 @@ export class VotingStack extends cdk.Stack {
     const updateCount = new tasks.DynamoUpdateItem(this, 'IncrementVote', {
         table: countsTable,
         key: { os: tasks.DynamoAttributeValue.fromString(sfn.JsonPath.stringAt('$.os')) },
-        updateExpression: 'ADD count :inc',
+        // "count" is a DynamoDB reserved word, so it needs an attribute name placeholder
+        updateExpression: 'ADD #count :inc',
+        expressionAttributeNames: { '#count': 'count' },
         expressionAttributeValues: { ':inc': tasks.DynamoAttributeValue.fromNumber(1) },
         resultPath: '$.updateResult',
     });
@@ -111,8 +127,8 @@ export class VotingStack extends cdk.Stack {
 
     // --- 4. PROCESSING LAYER (SQS -> Lambda -> Step Function) ---
     const processorLambda = new lambda.Function(this, 'VoteProcessor', {
-        runtime: lambda.Runtime.NODEJS_18_X,
-        code: lambda.Code.fromAsset(path.join(__dirname, '../lambdas/processor')),
+        runtime,
+        code: lambda.Code.fromAsset(lambdaDir('processor')),
         handler: 'index.handler',
         environment: { STATE_MACHINE_ARN: stateMachine.stateMachineArn }
     });
@@ -120,6 +136,7 @@ export class VotingStack extends cdk.Stack {
     stateMachine.grantStartExecution(processorLambda);
     processorLambda.addEventSource(new lambdaEventSources.SqsEventSource(voteQueue, {
         batchSize: 10,
+        reportBatchItemFailures: true,   // retry only the messages that failed
     }));
 
     // --- 5. BROADCAST LAYER (WebSocket) ---
@@ -131,8 +148,8 @@ export class VotingStack extends cdk.Stack {
     });
 
     const wsConnectionLambda = new lambda.Function(this, 'WsConnectionHandler', {
-        runtime: lambda.Runtime.NODEJS_18_X,
-        code: lambda.Code.fromAsset(path.join(__dirname, '../lambdas/ws-connection')),
+        runtime,
+        code: lambda.Code.fromAsset(lambdaDir('ws-connection')),
         handler: 'index.handler',
         environment: { TABLE_NAME: connectionsTable.tableName }
     });
@@ -146,15 +163,15 @@ export class VotingStack extends cdk.Stack {
     });
 
     const broadcasterLambda = new lambda.Function(this, 'Broadcaster', {
-        runtime: lambda.Runtime.NODEJS_18_X,
-        code: lambda.Code.fromAsset(path.join(__dirname, '../lambdas/broadcaster')),
+        runtime,
+        code: lambda.Code.fromAsset(lambdaDir('broadcaster')),
         handler: 'index.handler',
         environment: { 
             TABLE_NAME: connectionsTable.tableName,
             WS_ENDPOINT: wsStage.callbackUrl 
         }
     });
-    connectionsTable.grantReadData(broadcasterLambda);
+    connectionsTable.grantReadWriteData(broadcasterLambda);   // write: remove closed connections
     webSocketApi.grantManageConnections(broadcasterLambda);
 
     new events.Rule(this, 'BroadcastRule', {
@@ -165,19 +182,8 @@ export class VotingStack extends cdk.Stack {
 
     // --- 6. PUBLIC API (HTTP API -> SQS) ---
     const producerLambda = new lambda.Function(this, 'Producer', {
-        runtime: lambda.Runtime.NODEJS_18_X,
-        code: lambda.Code.fromInline(`
-            const { SQSClient, SendMessageCommand } = require("@aws-sdk/client-sqs");
-            const client = new SQSClient({});
-            exports.handler = async(e) => {
-                const body = JSON.parse(e.body);
-                await client.send(new SendMessageCommand({
-                    QueueUrl: process.env.QUEUE_URL,
-                    MessageBody: JSON.stringify(body)
-                }));
-                return { statusCode: 202, body: "Accepted" };
-            }
-        `),
+        runtime,
+        code: lambda.Code.fromAsset(lambdaDir('producer')),
         handler: 'index.handler',
         environment: { QUEUE_URL: voteQueue.queueUrl }
     });
@@ -186,7 +192,7 @@ export class VotingStack extends cdk.Stack {
     const httpApi = new apigwv2.HttpApi(this, 'VoteApi', {
         corsPreflight: {
             allowOrigins: ['*'],
-            allowMethods: [apigwv2.CorsHttpMethod.POST],
+            allowMethods: [apigwv2.CorsHttpMethod.GET, apigwv2.CorsHttpMethod.POST],
             allowHeaders: ['Content-Type'], // Added explicitly just in case
         }
     });
@@ -195,6 +201,21 @@ export class VotingStack extends cdk.Stack {
         path: '/vote',
         methods: [apigwv2.HttpMethod.POST],
         integration: new apigwv2_integrations.HttpLambdaIntegration('VoteInt', producerLambda),
+    });
+
+    // GET /results: current totals for the admin dashboard
+    const resultsLambda = new lambda.Function(this, 'Results', {
+        runtime,
+        code: lambda.Code.fromAsset(lambdaDir('results')),
+        handler: 'index.handler',
+        environment: { TABLE_NAME: countsTable.tableName }
+    });
+    countsTable.grantReadData(resultsLambda);
+
+    httpApi.addRoutes({
+        path: '/results',
+        methods: [apigwv2.HttpMethod.GET],
+        integration: new apigwv2_integrations.HttpLambdaIntegration('ResultsInt', resultsLambda),
     });
 
     // --- 7. CONFIG & SECRETS ---
@@ -217,16 +238,14 @@ export class VotingStack extends cdk.Stack {
         removalPolicy: cdk.RemovalPolicy.DESTROY,
         autoDeleteObjects: true,
         websiteIndexDocument: 'index.html',
-        publicReadAccess: false, // CloudFront uses OAC usually or OAI, but keeping it private is best practice
+        publicReadAccess: false,
         blockPublicAccess: s3.BlockPublicAccess.BLOCK_ALL,
     });
 
-    const oai = new cloudfront.OriginAccessIdentity(this, 'OAI');
-    siteBucket.grantRead(oai);
-
+    // CloudFront reads the private bucket through Origin Access Control (OAC)
     const distribution = new cloudfront.Distribution(this, 'SiteDistribution', {
         defaultBehavior: {
-            origin: new origins.S3Origin(siteBucket, { originAccessIdentity: oai }),
+            origin: origins.S3BucketOrigin.withOriginAccessControl(siteBucket),
             viewerProtocolPolicy: cloudfront.ViewerProtocolPolicy.REDIRECT_TO_HTTPS,
         },
         defaultRootObject: 'index.html',
@@ -244,20 +263,21 @@ export class VotingStack extends cdk.Stack {
         ],
     });
     
-    // Deployment
-    // Note: frontend/dist needs to exist. We assume it will be built before deploying.
-    // For now, we connect to a placeholder or assume the folder matches.
-    // We will point to '../frontend/dist' and assume the user runs `npm run build` locally.
-    new s3deploy.BucketDeployment(this, 'DeploySite', {
-        sources: [s3deploy.Source.asset(path.join(__dirname, '../frontend/dist'))],
-        destinationBucket: siteBucket,
-        distribution,
-        distributionPaths: ['/*'],
-    });
+    // Upload the built frontend (frontend/dist) and invalidate the CloudFront cache.
+    // The first deploy runs before the frontend is built, because the build needs the API URLs.
+    const siteDir = path.join(__dirname, '../frontend/dist');
+    if (fs.existsSync(path.join(siteDir, 'index.html'))) {
+        new s3deploy.BucketDeployment(this, 'DeploySite', {
+            sources: [s3deploy.Source.asset(siteDir)],
+            destinationBucket: siteBucket,
+            distribution,
+            distributionPaths: ['/*'],
+        });
+    }
 
     // Outputs
     new cdk.CfnOutput(this, 'VoteApiUrl', { value: httpApi.url! });
-    new cdk.CfnOutput(this, 'WebSocketUrl', { value: wsStage.callbackUrl });
+    new cdk.CfnOutput(this, 'WebSocketUrl', { value: wsStage.url });
     new cdk.CfnOutput(this, 'SiteUrl', { value: distribution.distributionDomainName });
   }
 }

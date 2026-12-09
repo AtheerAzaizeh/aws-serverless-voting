@@ -1,8 +1,16 @@
-*.js
-!jest.config.js
+# Compiled TypeScript. The Lambda code (lambdas/) and scripts/ are plain JavaScript and are committed.
+/bin/*.js
+/lib/*.js
+/test/*.js
 *.d.ts
 node_modules
 
-# CDK asset staging directory
+# CDK asset staging directory and deploy output
 .cdk.staging
 cdk.out
+outputs.json
+
+# Frontend build output and generated settings
+frontend/node_modules
+frontend/dist
+frontend/.env.local
