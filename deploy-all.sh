@@ -1,32 +1,21 @@
 #!/bin/bash
+# Deploy the whole application: infrastructure, then the frontend built with the new API URLs.
+# Optional: ALARM_EMAIL=you@example.com ./deploy-all.sh  (e-mail for the high-load alarm)
 set -e
 
-echo "1. Deploying Infrastructure..."
-mkdir -p frontend/dist
-touch frontend/dist/index.html
-npx cdk deploy VotingStack --outputs-file outputs.json --require-approval never
+CONTEXT=""
+if [ -n "$ALARM_EMAIL" ]; then CONTEXT="-c alarmEmail=$ALARM_EMAIL"; fi
 
-echo "2. Generating Frontend Config..."
+echo "1. Deploying the infrastructure..."
+npx cdk deploy VotingStack $CONTEXT --outputs-file outputs.json --require-approval never
+
+echo "2. Writing frontend/.env.local from the stack outputs..."
 node scripts/generate-config.js
 
-echo "3. Building Frontend..."
-cd frontend
-rm -rf dist
-npm run build
-cd ..
+echo "3. Building the frontend..."
+(cd frontend && npm ci && npm run build)
 
-echo "4. Deploying Frontend Assets..."
-# We run deploy again. Since bucket deployment hash changes (due to new build), it will upload new assets.
-npx cdk deploy VotingStack --require-approval never
+echo "4. Uploading the frontend (the deployment also invalidates the CloudFront cache)..."
+npx cdk deploy VotingStack $CONTEXT --outputs-file outputs.json --require-approval never
 
-# Get Distribution ID
-DIST_ID=$(aws cloudfront list-distributions --query "DistributionList.Items[?Aliases.Items!=null] | [0].Id" --output text)
-
-if [ "$DIST_ID" != "None" ] && [ "$DIST_ID" != "" ]; then
-    echo "5. Invalidating CloudFront Cache ($DIST_ID)..."
-    aws cloudfront create-invalidation --distribution-id $DIST_ID --paths "/*"
-else
-    echo "WARNING: Could not find Distribution ID to invalidate."
-fi
-
-echo "Done! Site is up to date."
+echo "Done. Site: https://$(node -p "require('./outputs.json').VotingStack.SiteUrl")"

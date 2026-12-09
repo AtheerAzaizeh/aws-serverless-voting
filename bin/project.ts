@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 import 'source-map-support/register';
 import * as cdk from 'aws-cdk-lib';
-import { VotingStack } from '../lib/voting-stack.js';
+import { VotingStack } from '../lib/voting-stack';
 
 const app = new cdk.App();
 new VotingStack(app, 'VotingStack', {
